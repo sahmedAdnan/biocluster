@@ -26,6 +26,6 @@ import os as _os
 # reproducible. setdefault, so an explicit value from the environment wins.
 _os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 __all__ = ["data", "models", "reduction", "clustering", "evaluation",
            "annotation", "visualization", "utils"]

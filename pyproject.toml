@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biocluster"
-version = "0.1.0"
+version = "0.3.0"
 description = "BioCluster: Clustering and Zero-Shot Labeling of Ecological Images Using Foundation Models"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -48,11 +48,13 @@ dependencies = [
 
 [project.optional-dependencies]
 gui = ["PySide6==6.7.2", "plotly>=5.10.0", "pyqtdarktheme>=2.1.0"]
+web = ["flask>=3.0", "plotly>=5.10.0"]
 dev = ["pytest>=7.4", "ruff>=0.5", "nbformat>=5.9"]
-all = ["biocluster[gui,dev]"]
+all = ["biocluster[gui,web,dev]"]
 
 [project.scripts]
 biocluster-gui       = "biocluster.app.main:main"
+biocluster-web       = "biocluster.web.server:main"
 biocluster-extract   = "biocluster.cli.extract:main"
 biocluster-cluster   = "biocluster.cli.cluster:main"
 biocluster-evaluate  = "biocluster.cli.evaluate:main"
@@ -67,7 +69,7 @@ Issues = "https://github.com/sahmedAdnan/biocluster/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-biocluster = ["app/assets/*.png"]
+biocluster = ["app/assets/*.png", "web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

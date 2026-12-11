@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bio Cluster</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script>
+  // Apply a saved theme before first paint so the page never flashes.
+  try { var t = localStorage.getItem("bc-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="brand">
+    <svg class="brand-logo" viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="11" fill="var(--primary)"/>
+      <g fill="var(--on-action)">
+        <circle cx="13" cy="14" r="3.4"/><circle cx="20" cy="11" r="2.4" opacity=".75"/>
+        <circle cx="11" cy="22" r="2.2" opacity=".75"/><circle cx="26" cy="25" r="3.8"/>
+        <circle cx="30" cy="17.5" r="2.2" opacity=".75"/><circle cx="19" cy="29" r="2.4" opacity=".75"/>
+        <circle cx="19.5" cy="19.5" r="1.6" opacity=".55"/>
+      </g>
+    </svg>
+    <div>
+      <div class="brand-name">Bio Cluster</div>
+      <div class="brand-credit">Built by Shakil Ahmed and Kim Bjerge</div>
+    </div>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button class="tab" role="tab" data-tab="results" aria-selected="true">Results</button>
+    <button class="tab" role="tab" data-tab="verify" aria-selected="false">Verify</button>
+    <button class="tab" role="tab" data-tab="history" aria-selected="false">History <span class="count" id="hist-count" hidden></span></button>
+  </nav>
+
+  <div class="appbar-right">
+    <span class="pill" id="device-pill" title="Compute device"></span>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode"></button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="panel" aria-label="Pipeline settings">
+    <div class="panel-body" id="settings"></div>
+    <div class="run-dock">
+      <button class="btn primary lg block" id="run-btn" disabled></button>
+      <div class="progress" id="run-progress"><div></div></div>
+      <div class="status-line"><span id="run-status">Choose an image folder to begin.</span><span class="elapsed" id="run-elapsed"></span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <section class="view" id="view-results" role="tabpanel"></section>
+    <section class="view" id="view-verify" role="tabpanel" hidden></section>
+    <section class="view" id="view-history" role="tabpanel" hidden></section>
+  </main>
+</div>
+
+<div class="hover-card" id="hover-card" hidden><img alt=""><div class="hc-text"></div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="/vendor/plotly.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

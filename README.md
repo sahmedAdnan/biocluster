@@ -33,6 +33,7 @@ python -m venv .venv
 .venv\Scripts\activate               # Windows
 
 pip install -e ".[gui]"              # desktop app + pipeline
+pip install -e ".[web]"              # browser app + pipeline
 pip install -e .                     # pipeline only, no GUI
 ```
 
@@ -96,6 +97,19 @@ projection map, cluster distribution, evaluation metrics, image verification
 (the review surface, worst-first by confidence), and run history.
 Step-by-step guide in [docs/GUI.md](docs/GUI.md); to reproduce the paper's
 numbers, see [docs/REPRODUCING.md](docs/REPRODUCING.md).
+
+## Web application
+
+```bash
+biocluster-web                       # or: python -m biocluster.web
+```
+
+The same workflow in your browser, served from your own machine only
+(127.0.0.1): results, verification and run history, with a light and a dark
+theme. Both apps run the same pipeline code (`biocluster/app/core.py`) and share
+the feature cache, the run history and the review autosave, so a folder
+extracted in one opens instantly in the other. `--port` and `--no-browser` are
+available.
 
 **Input layouts**
 
