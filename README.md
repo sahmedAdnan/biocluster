@@ -81,7 +81,7 @@ DK-Moth/
 [`configs/paper/dkmoth_sub/`](configs/paper/dkmoth_sub) file, at one
 `DK-moth_runNN_seedSS` folder with ground-truth labels on. To annotate with full
 taxonomy, choose **Taxonomy CSV** in the app and pick the species list, or
-uncomment `taxonomy_file:` in the config. Folder names carry only the genus, so
+set the `taxonomy_file:` path in the config. Folder names carry only the genus, so
 without the list the taxonomic-consistency signal has no family to check.
 
 ## Desktop application

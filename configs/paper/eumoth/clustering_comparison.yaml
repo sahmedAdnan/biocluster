@@ -99,7 +99,7 @@ visualization:
 annotation:
   species_source: dataset       # candidates = the dataset's class names
   taxonomy_source: names        # genus parsed from the name; no network
-  # taxonomy_file: path/to/classes_with_family.csv   # adds family and order
+  taxonomy_file: path/to/classes_with_family.csv   # adds family and order
 
   uncertainty:
     # Absolute, not percentile.

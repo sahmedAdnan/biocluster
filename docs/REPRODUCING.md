@@ -49,8 +49,8 @@ subsample:
    In Windows PowerShell, set the variable with
    `$CFG = "configs/paper/dkmoth_sub/backbone_bioclip2.5.yaml"`.
 
-4. For the annotation numbers, uncomment `taxonomy_file:` in the config and
-   point it at `DK-Moth_subsample248_classes_with_family.csv`, then run the
+4. For the annotation numbers, point `taxonomy_file:` in the config at
+   `DK-Moth_subsample248_classes_with_family.csv`, then run the
    command below. This step loads the model's text encoder, so the weights are
    downloaded the first time.
 
