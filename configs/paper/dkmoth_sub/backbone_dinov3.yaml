@@ -42,7 +42,7 @@ model:
 reduction:
   method: umap
   n_components: 20
-  n_neighbors: 15
+  n_neighbors: 10
   min_dist: 0.15
   metric: cosine
 

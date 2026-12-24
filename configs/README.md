@@ -59,10 +59,9 @@ Reduction, HDBSCAN setting and the reported figures behind each file:
 logged run. The config says what the discrepancy is; both cases are small and
 documented rather than silently reconciled:
 
-- **EU-Moth / DINOv2**: the published row takes its cluster count from the
-  `min_dist 0.20` sweep run and its noise fraction from the `min_dist 0.15`
-  run. The config uses 0.20, which matches the reported 219 clusters, and so
-  yields 21.09 % noise rather than the printed 20.5 %.
+- **EU-Moth / DINOv2**: the published row prints 219 clusters, the count of the
+  `min_dist 0.20` run. All its other figures come from the `min_dist 0.15` run,
+  which the config uses, so it yields 223 clusters.
 - **HUGO-Bench Aves / DINOv3**: the only ten-run group in the history gives
   ARI 0.9243 and 3.66 % noise against the published 0.920 and 2.6 %. The cache
   holds two DINOv3 extractions per subsample (default pooling and CLS token)
