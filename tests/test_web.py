@@ -146,3 +146,31 @@ def test_a_run_end_to_end(client, monkeypatch, tmp_path, synthetic):
     img = client.get(f"/img/{res['token']}/0?s=64")
     assert img.status_code == 200 and img.mimetype == "image/jpeg"
     assert client.get(f"/img/{res['token']}/{len(labels)}").status_code == 404
+
+
+def test_name_check_over_the_api(client, monkeypatch, tmp_path):
+    from biocluster.annotation import name_check as nc
+    tree = nc.TreeOfLife([[["Animalia", "Arthropoda", "Insecta", "Lepidoptera", "Geometridae",
+                            "Biston", "betularia"], "Peppered Moth"]])
+    monkeypatch.setattr(core.TreeOfLife, "load", classmethod(lambda cls, model: tree))
+    assert client.post("/api/check-names", headers=API, json={}).status_code == 400   # no run yet
+    server.S.result = {"extractor_model": "bioclip2.5", "class_names": ["biston_betularia"]}
+    assert client.post("/api/check-names", headers=API, json={"source": "csv"}).status_code == 400
+    assert client.post("/api/check-names", headers=API, json={"source": "folder"}).status_code == 200
+    while server.S.job.status == "running":
+        time.sleep(0.02)
+    out = client.get("/api/check-names", headers=API).get_json()["check"]
+    assert out["suggestions"][0]["label"] == "biston_betularia"
+    assert out["suggestions"][0]["new"]["family"] == "Geometridae"
+
+
+def test_a_species_list_is_read_when_it_is_picked(client, tmp_path):
+    good, bad = tmp_path / "birds.csv", tmp_path / "hours.csv"
+    good.write_text("category,English name,scientific name\nspecies,Common Ostrich,Struthio camelus\n"
+                    "subspecies,,Struthio camelus camelus\n", encoding="utf-8")
+    bad.write_text("Project,Hours\nThesis,3.7\n", encoding="utf-8")
+    r = client.get("/api/species-list", headers=API, query_string={"path": str(good)})
+    assert r.status_code == 200 and r.get_json()["text"].startswith("1 species read")
+    r = client.get("/api/species-list", headers=API, query_string={"path": str(bad)})
+    assert r.status_code == 400 and "No species names were found in hours.csv" in r.get_json()["error"]
+    assert client.get("/api/species-list?path=nothing.csv", headers=API).status_code == 400

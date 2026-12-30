@@ -21,7 +21,7 @@ model:
   num_workers: 4
 
   prompt_templates:
-    - "a photo of {order} {family} {genus} {name}"
+    - "a photo of {order} {family} {genus} {species} with common name {common_name}"
 
 reduction:
   # UMAP-20 for trap imagery, PCA-150+UMAP-5 for large curated sets.

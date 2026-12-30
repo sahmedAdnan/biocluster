@@ -32,7 +32,7 @@ model:
 
   # Ranks missing from the taxonomy are dropped from the prompt.
   prompt_templates:
-    - "a photo of {order} {family} {genus} {name}"
+    - "a photo of {order} {family} {genus} {species} with common name {common_name}"
 
 reduction:
   method: umap

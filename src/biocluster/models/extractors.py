@@ -39,6 +39,8 @@ def _perf_summary(tag: str, n: int, t0: float):
     print(f"[perf] {tag}: {n} imgs in {dt:.1f}s ({ips:.1f} img/s){peak}")
 from typing import List
 
+from biocluster.annotation.taxonomy import DEFAULT_PROMPT, find_entry, species_prompt
+
 class BaseExtractor:
     """
     Abstract base class. All extractors must implement:
@@ -200,35 +202,19 @@ class OpenCLIPExtractor(BaseExtractor):
         Encode text prompts and return normalized text embeddings.
         Used by the annotation pipeline for zero-shot text matching.
 
-        WHY ENSEMBLING:
-            No single prompt perfectly represents a biological species in
-            embedding space. Averaging over a small set of complementary
-            prompts produces a more stable, central estimate. This is the
-            same technique used in the original CLIP paper and has been
-            shown to improve zero-shot alignment consistently.
-
-        WHY TAXONOMIC TEMPLATES:
-            BioCLIP-2 was trained on TreeOfLife-200M, where the text paired
-            with each image is structured taxonomic text, not image captions.
-            Prompts that include taxonomic context (order, family, genus) are
-            therefore more aligned with the model's training distribution than
-            generic "a photo of X" prompts.
-
-            The genus is always the first word of a binomial scientific name,
-            so it is parsed directly from the folder name without any external
-            lookup (e.g. "abrostola_tripartita" -> genus="abrostola").
-
-            Family and order are looked up from a taxonomy table (pre-computed
-            CSV or GBIF query). If a template uses {family} or {order} but the
-            taxonomy entry is missing, that template is skipped for that class.
+        The default is one sentence per species that starts at the order and
+        ends with the common name, close to the text the BioCLIP models were
+        trained on. A part that is not known for a species is left out. When
+        several templates are given, their embeddings are averaged.
 
         Args:
             class_names:       List of class folder name strings.
-            prompt_templates:  List of template strings with {name}, {genus},
-                               {family}, {order} placeholders.
-                               If None, uses the default set below.
+            prompt_templates:  List of template strings with {order}, {family},
+                               {genus}, {species}, {common_name} or {name}.
+                               If None, uses DEFAULT_PROMPT.
             taxonomy_table:    Optional dict mapping class_name -> taxonomy entry
-                               with keys: genus, family, order.
+                               with keys: order, family, genus, species,
+                               common_name. Any of them can be empty.
                                Built by biocluster.annotation.taxonomy.
 
         Returns:
@@ -236,70 +222,29 @@ class OpenCLIPExtractor(BaseExtractor):
             Each row is the mean of all template embeddings for that class,
             re-normalized to unit length.
         """
-        # Default templates. These follow the format closest to BioCLIP-2's
-        # training data (taxonomic hierarchy first), plus a few descriptive
-        # alternatives to reduce variance through ensembling.
-        #
-        # {name}   -> full scientific name with spaces  (e.g. "abrostola tripartita")
-        # {genus}  -> genus only, first word             (e.g. "abrostola")
-        # {family} -> taxonomic family                   (e.g. "Noctuidae")
-        # {order}  -> taxonomic order                    (e.g. "Lepidoptera")
-        #
-        # Override these in your YAML config under model.prompt_templates.
+        # One sentence per species, order down to the common name.
+        # Override it in your YAML config under model.prompt_templates.
         if prompt_templates is None:
-            prompt_templates = [
-                "{name}",
-                "a photo of {name}",
-                "a photo of {name}, a species",
-                "a species of genus {genus}",
-            ]
+            prompt_templates = [DEFAULT_PROMPT]
 
         if taxonomy_table is None:
             taxonomy_table = {}
 
         print(f"[text] Encoding {len(class_names)} classes "
-              f"with {len(prompt_templates)} prompt templates (ensemble) ...")
+              f"with {len(prompt_templates)} prompt template(s) ...")
         if taxonomy_table:
             n_with_family = sum(1 for n in class_names
-                                if taxonomy_table.get(n, {}).get("family"))
+                                if find_entry(taxonomy_table, n).get("family"))
             print(f"[text] Taxonomy available for {n_with_family}/{len(class_names)} "
                   f"classes (family-level)")
 
         all_class_embeddings = []
 
         for name in class_names:
-            # Parse the scientific name and genus from the folder name.
-            # Strip numeric prefixes like "001." (CUB-200 format).
-            clean = name
-            if clean and clean.split(".")[0].isdigit():
-                clean = clean.split(".", 1)[1]
-            readable_name = clean.replace("_", " ").strip()
-            genus         = readable_name.split()[0] if " " in readable_name \
-                            else readable_name
-
-            # Look up family and order from taxonomy table
-            tax = taxonomy_table.get(name, {})
-            family = tax.get("family", "")
-            order  = tax.get("order", "")
-
-            # Fill in the templates, skipping any that require missing fields
-            filled = []
-            for t in prompt_templates:
-                if "{family}" in t and not family:
-                    continue
-                if "{order}" in t and not order:
-                    continue
-                try:
-                    filled.append(t.format(
-                        name=readable_name, genus=genus,
-                        family=family, order=order,
-                    ))
-                except KeyError:
-                    continue
-
-            if not filled:
-                # Fallback: use just the readable name
-                filled = [readable_name]
+            # The text for this species. A part that is not known is left out.
+            entry = find_entry(taxonomy_table, name)
+            filled = list(dict.fromkeys(
+                species_prompt(name, entry, t) for t in prompt_templates))
 
             # Encode all templates for this class
             tokens   = self.tokenizer(filled).to(self.device)

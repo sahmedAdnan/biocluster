@@ -226,6 +226,7 @@ class _State:
         self.summary = None          # core.annotation_summary()
         self.ann_settings = None
         self.report_path = None
+        self.name_check = None       # core.check_species_names() output
 
 
 S = _State()
@@ -349,7 +350,7 @@ def _recent_folders(limit=6):
 @app.get("/api/browse")
 def browse():
     path = request.args.get("path") or ""
-    file_ext = {"csv": ".csv", "npz": ".npz"}.get(request.args.get("files"))
+    file_ext = {"csv": (".csv", ".tsv", ".txt", ".xlsx"), "npz": ".npz"}.get(request.args.get("files"))
     if not path:
         if os.name == "nt":
             roots = [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
@@ -549,6 +550,58 @@ def result():
     })
 
 
+def _candidates(p, r):
+    """(source, species list, problem) of a request; problem is None when fine."""
+    if p.get("source") == "csv":
+        path = (p.get("taxonomy_csv") or "").strip()
+        if not os.path.isfile(path):
+            return "csv", None, ("Choose a species list (names, or with order, family, "
+                                 "genus, species, common_name).")
+        return "csv", path, None
+    if r.get("class_names") is None:
+        return "folder", None, ("Folder-label candidates need 'Folder has ground-truth labels' "
+                                "to be on when the pipeline runs. Otherwise choose a taxonomy CSV.")
+    return "folder", None, None
+
+
+@app.get("/api/species-list")
+def species_list():
+    """What was understood of a list, shown as soon as the user picks it."""
+    path = (request.args.get("path") or "").strip()
+    if not os.path.isfile(path):
+        return _bad("The file was not found.")
+    try:
+        return jsonify(text=core.open_species_list(path)[1])
+    except ValueError as e:
+        return _bad(str(e))
+
+
+@app.route("/api/check-names", methods=["GET", "POST"])
+def check_names():
+    if request.method == "GET":
+        return jsonify(check=S.name_check)
+    if S.result is None:
+        return _bad("Run the pipeline first.")
+    source, path, problem = _candidates(request.get_json(force=True) or {}, S.result)
+    if problem:
+        return _bad(problem)
+    if _start_job("names", _check_names_job, source, path) is None:
+        return _bad("Another job is still running.", 409)
+    return jsonify(ok=True)
+
+
+def _check_names_job(job, source, path):
+    try:
+        r = S.result
+        S.name_check = None
+        S.name_check = core.check_species_names(
+            source, r["extractor_model"], path,
+            list(r["class_names"]) if source == "folder" else None, job.update)
+        job.finish("done", "Names checked")
+    except Exception as e:
+        job.fail(e)
+
+
 @app.post("/api/annotate")
 def annotate():
     r = S.result
@@ -558,20 +611,19 @@ def annotate():
         return _bad("Annotation needs a model with a text encoder. DINOv2 and DINOv3 "
                     "are vision-only, so re-run with a BioCLIP or CLIP model.")
     p = request.get_json(force=True) or {}
-    source = "csv" if p.get("source") == "csv" else "folder"
-    csv_path = (p.get("taxonomy_csv") or "").strip()
-    if source == "csv" and not os.path.isfile(csv_path):
-        return _bad("Choose a taxonomy CSV (columns: class_name, genus, family, order).")
-    if source == "folder" and r.get("class_names") is None:
-        return _bad("Folder-label candidates need 'Folder has ground-truth labels' to be "
-                    "on when the pipeline runs. Otherwise choose a taxonomy CSV.")
+    source, csv_path, problem = _candidates(p, r)
+    if problem:
+        return _bad(problem)
     w = p.get("weights") or {}
     weights = {k: round(min(max(float(w.get(k, d)), 0.0), 1.0), 2) for k, d in (
         ("text_margin", 0.35), ("membership_probability", 0.25),
         ("cluster_agreement", 0.25), ("taxonomic_consistency", 0.15))}
     if sum(weights.values()) <= 0:
         return _bad("At least one uncertainty weight must be greater than 0.")
-    a = {"source": source, "taxonomy_csv": csv_path if source == "csv" else None,
+    changes = p.get("name_changes")
+    if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
+        changes = {}
+    a = {"source": source, "taxonomy_csv": csv_path, "name_changes": changes,
          "weights": weights,
          "review_threshold": round(min(max(float(p.get("review_threshold", 0.55)), 0), 1), 2),
          "human_threshold": round(min(max(float(p.get("human_threshold", 0.70)), 0), 1), 2)}
@@ -601,6 +653,7 @@ def _annotate_job(job, a):
             taxonomy_csv=a["taxonomy_csv"],
             folder_class_names=list(r["class_names"]) if a["source"] == "folder" else None,
             probabilities=r.get("probabilities"), extractor=reuse,
+            name_changes=a["name_changes"],
             progress=job.update, on_extractor=keep)
         summary = core.annotation_summary(df, r)
         with S.lock:

@@ -542,6 +542,8 @@ td .score { font-weight: 700; }
   animation: pop .18s cubic-bezier(.2, .9, .3, 1.2);
 }
 .modal.sm { width: min(460px, 100%); }
+.modal.wide { width: min(980px, 100%); }
+.names-table { max-height: 46vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
 @keyframes pop { from { transform: translateY(8px) scale(.98); opacity: 0; } }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; }
 .modal-head h3 { margin: 0; font-size: 16px; }

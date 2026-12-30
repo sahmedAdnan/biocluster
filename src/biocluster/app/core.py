@@ -18,6 +18,7 @@ arrive as plain callables.
 
 import glob
 import os
+from functools import lru_cache
 
 import numpy as np
 import torch
@@ -26,7 +27,9 @@ from sklearn.metrics import (adjusted_rand_score, calinski_harabasz_score,
                              silhouette_score)
 
 from biocluster.annotation.annotator import run_annotation
-from biocluster.annotation.taxonomy import load_taxonomy_csv, parse_taxonomy_from_names
+from biocluster.annotation.name_check import TreeOfLife, apply_changes, check_names
+from biocluster.annotation.species_list import describe, read_species_list
+from biocluster.annotation.taxonomy import parse_taxonomy_from_names
 from biocluster.app import feature_cache
 from biocluster.clustering.methods import run_clustering
 from biocluster.data.dataset import load_imagefolder
@@ -522,26 +525,56 @@ def run_pipeline(folder, has_labels, model, reduction_method, reduction_params,
 # ---------------------------------------------------------------------------
 # Annotation
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=2)
+def _species_list(path, changed, size):
+    return read_species_list(path)      # a big Excel list takes some seconds
+
+
+def open_species_list(path):
+    """(taxonomy table, text for the user) of a species list. Raises ValueError
+    with a clear text when the file holds no species names."""
+    st = os.stat(path)
+    table, info = _species_list(str(path), st.st_mtime, st.st_size)
+    return table, describe(table, info)
+
+
+def species_table(candidate_source, taxonomy_csv=None, folder_class_names=None):
+    """The candidate species, from the user's list or from the folder names."""
+    if candidate_source == "csv":
+        return open_species_list(taxonomy_csv)[0]
+    return parse_taxonomy_from_names(list(folder_class_names or []))
+
+
+def check_species_names(candidate_source, model, taxonomy_csv=None,
+                        folder_class_names=None, progress=None):
+    """Compare the candidate names with the Tree of Life and GBIF. Nothing is
+    changed here: what the user agrees to goes to annotate(name_changes=...)."""
+    progress = progress or (lambda *a: None)
+    table = species_table(candidate_source, taxonomy_csv, folder_class_names)
+    progress(5, "Loading the Tree of Life names (about 90 MB the first time)...")
+    return check_names(table, TreeOfLife.load(model), progress=progress)
+
+
 def annotate(features, cluster_ids, image_paths, candidate_source, model,
              device, batch_size, weights, review_threshold, human_threshold,
              taxonomy_csv=None, folder_class_names=None, probabilities=None,
-             extractor=None, progress=None, on_extractor=None):
+             extractor=None, progress=None, on_extractor=None, name_changes=None):
     """Zero-shot annotation of an already-clustered result.
 
     Encodes the candidate species as text, matches cluster centroids, computes
     the four uncertainty signals and confidence tiers. Returns the annotations
     DataFrame (one row per image). Raises on error.
+
+    name_changes: label -> parts the user agreed to in the name check. Only the
+    text for the model changes, the labels in the result stay the user's own.
     """
     progress = progress or _noop_progress
 
     # 1. Candidate species list + taxonomy table
     progress(10, "Building candidate list...")
-    if candidate_source == "csv":
-        taxonomy_table = load_taxonomy_csv(taxonomy_csv)
-        species = list(taxonomy_table.keys())
-    else:  # folder labels
-        species = list(folder_class_names or [])
-        taxonomy_table = parse_taxonomy_from_names(species)
+    taxonomy_table = species_table(candidate_source, taxonomy_csv, folder_class_names)
+    taxonomy_table = apply_changes(taxonomy_table, name_changes)
+    species = list(taxonomy_table)
     if not species:
         raise ValueError("No candidate species found for annotation.")
 
@@ -556,15 +589,11 @@ def annotate(features, cluster_ids, image_paths, candidate_source, model,
         if on_extractor:
             on_extractor(extractor)
 
-    # 3. Prompt: single taxonomic prompt when family taxonomy exists
-    #    (equal-best in ablation, in-distribution for BioCLIP-2), else
-    #    a generic single prompt. No ensemble (it lowered accuracy).
-    has_family = any(v.get("family") for v in taxonomy_table.values())
-    templates = (["a photo of {order} {family} {genus} {name}"]
-                 if has_family else ["a photo of {name}"])
+    # 3. One sentence per species, order down to the common name. A part that
+    #    is not known for a species is left out (see taxonomy.species_prompt).
     progress(55, f"Encoding {len(species)} species...")
     text_embs = extractor.encode_text(
-        species, prompt_templates=templates,
+        species, prompt_templates=None,
         taxonomy_table=taxonomy_table)
 
     # 4. Annotate clusters + 4 uncertainty signals + tiers.

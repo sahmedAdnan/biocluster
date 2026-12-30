@@ -37,7 +37,7 @@ import numpy as np
 from biocluster.annotation.annotator import run_annotation
 from biocluster.annotation.gallery import generate_gallery
 from biocluster.annotation.review import export_review_set, merge_expert_review
-from biocluster.annotation.taxonomy import build_taxonomy_table
+from biocluster.annotation.taxonomy import build_taxonomy_table, load_taxonomy_csv
 from biocluster.utils.io import (
     ensure_dir,
     get_2d_projection,
@@ -175,16 +175,13 @@ def main(config_path: str = None) -> None:
 
     print(f"    Methods : {', '.join(methods_to_annotate)}")
 
-    # ---- Build taxonomy table ----
-    subheader("Taxonomy Lookup")
-    taxonomy_table = build_taxonomy_table(config, class_names)
-
     # ---- Build text embeddings ----
     subheader("Text Embedding (Species Dictionary)")
 
     # Get species list for annotation
     ann_cfg = config.get("annotation", {})
     species_source = ann_cfg.get("species_source", "dataset")
+    taxonomy_table = None
 
     if species_source == "dataset":
         species_names = list(class_names)
@@ -192,10 +189,8 @@ def main(config_path: str = None) -> None:
     elif species_source == "file":
         species_file = ann_cfg.get("species_file")
         if species_file and os.path.exists(species_file):
-            import pandas as pd
-            sdf = pd.read_csv(species_file)
-            col = "class_name" if "class_name" in sdf.columns else sdf.columns[0]
-            species_names = sdf[col].tolist()
+            taxonomy_table = load_taxonomy_csv(species_file)
+            species_names = list(taxonomy_table)
             print(f"    Species source: {species_file} ({len(species_names)} species)")
         else:
             print(f"    [warn] Species file not found: {species_file}, "
@@ -207,6 +202,10 @@ def main(config_path: str = None) -> None:
         print(f"    Species source: GBIF query ({len(species_names)} species)")
     else:
         species_names = list(class_names)
+
+    # Order, family, ... of the species. A species file brings its own.
+    if taxonomy_table is None or ann_cfg.get("taxonomy_file"):
+        taxonomy_table = build_taxonomy_table(config, species_names)
 
     # Encode text embeddings with taxonomy-enriched prompts
     from biocluster.models.extractors import build_extractor

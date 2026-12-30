@@ -28,7 +28,7 @@ CORE = [
 ]
 
 GUI = ["biocluster.app.theme", "biocluster.app.components",
-       "biocluster.app.feature_cache"]
+       "biocluster.app.feature_cache", "biocluster.app.name_check_dialog"]
 
 
 @pytest.mark.parametrize("name", CORE)

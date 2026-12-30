@@ -23,6 +23,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics.pairwise import cosine_similarity
 
+from biocluster.annotation.taxonomy import find_entry
+
 # -------------------------------------------------------
 # Cluster Centroid Annotation
 # -------------------------------------------------------
@@ -274,6 +276,8 @@ def compute_taxonomic_consistency(cluster_ids: np.ndarray,
     if not taxonomy_table:
         return (uncertainty, informative) if return_informative else uncertainty
 
+    family_of = {}
+
     # Group by cluster
     cluster_to_indices = defaultdict(list)
     for i, cid in enumerate(cluster_ids):
@@ -290,11 +294,9 @@ def compute_taxonomic_consistency(cluster_ids: np.ndarray,
         for i in indices:
             species = image_top1[i]
             # Look up family: try both original and readable name
-            tax = taxonomy_table.get(species, {})
-            if not tax:
-                # Try with underscores replaced
-                tax = taxonomy_table.get(species.replace(" ", "_"), {})
-            family = tax.get("family", "")
+            if species not in family_of:
+                family_of[species] = find_entry(taxonomy_table, species).get("family", "")
+            family = family_of[species]
             if family:
                 families.add(family)
 

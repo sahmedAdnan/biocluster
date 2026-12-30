@@ -31,6 +31,7 @@ else:
 
 from biocluster.app import theme as T
 from biocluster.app.components import FlowBar
+from biocluster.app.name_check_dialog import NameCheckDialog
 
 
 def _set_role(btn, role):
@@ -150,7 +151,7 @@ class AnnotationWorker(QThread):
                  extractor_name, device, batch_size,
                  weights, review_threshold, human_threshold,
                  taxonomy_csv=None, folder_class_names=None,
-                 probabilities=None, extractor=None):
+                 probabilities=None, extractor=None, name_changes=None):
         super().__init__()
         self.features = features
         self.cluster_ids = cluster_ids
@@ -166,6 +167,7 @@ class AnnotationWorker(QThread):
         self.human_threshold = human_threshold
         self.taxonomy_csv = taxonomy_csv
         self.folder_class_names = folder_class_names
+        self.name_changes = name_changes             # agreed in "Check names"
 
     def run(self):
         try:
@@ -176,8 +178,25 @@ class AnnotationWorker(QThread):
                 self.human_threshold, taxonomy_csv=self.taxonomy_csv,
                 folder_class_names=self.folder_class_names,
                 probabilities=self.probabilities, extractor=self.extractor,
-                progress=self.progress.emit)
+                progress=self.progress.emit, name_changes=self.name_changes)
             self.finished.emit(df)
+        except Exception as e:
+            self.error.emit(str(e), _traceback.format_exc())
+
+
+class NameCheckWorker(QThread):
+    """Compares the candidate names with the Tree of Life and GBIF."""
+    progress = Signal(int, str)
+    finished = Signal(object)      # core.check_species_names() output
+    error = Signal(str, str)
+
+    def __init__(self, source, model_key, taxonomy_csv=None, folder_class_names=None):
+        super().__init__()
+        self.args = (source, model_key, taxonomy_csv, folder_class_names)
+
+    def run(self):
+        try:
+            self.finished.emit(core.check_species_names(*self.args, progress=self.progress.emit))
         except Exception as e:
             self.error.emit(str(e), _traceback.format_exc())
 
@@ -333,6 +352,7 @@ class MainWindow(QMainWindow):
         self.annotation_df = None
         self._ann_lookup = {}
         self.taxonomy_csv_path = None
+        self._name_changes = {}                # species list -> name changes the user agreed to
         self.decisions = {}                    # file_path -> {"final","status"} corrections
         self._candidates = []                  # species options for relabel combos
         self._tier_filter = "all"              # gallery cluster filter
@@ -514,6 +534,24 @@ class MainWindow(QMainWindow):
         self.lbl_csv.setStyleSheet(T.caption_qss())
         annot_layout.addWidget(self.btn_browse_csv)
         annot_layout.addWidget(self.lbl_csv)
+
+        self.btn_check_names = QPushButton("Check names")
+        self.btn_check_names.setMinimumHeight(30)
+        self.btn_check_names.setEnabled(False)
+        self.btn_check_names.setToolTip(
+            "Run the pipeline first. Optional: compares your names with the Tree "
+            "of Life and GBIF. Nothing changes until you agree.")
+        self.btn_check_names.clicked.connect(self.check_names_step)
+        self.lbl_names = QLabel("")
+        self.lbl_names.setWordWrap(True)
+        self.lbl_names.setStyleSheet(T.caption_qss())
+        self.lbl_names.setVisible(False)
+        self.btn_undo_names = QPushButton("Undo name changes")
+        self.btn_undo_names.setVisible(False)
+        self.btn_undo_names.clicked.connect(self.undo_name_changes)
+        annot_layout.addWidget(self.btn_check_names)
+        annot_layout.addWidget(self.lbl_names)
+        annot_layout.addWidget(self.btn_undo_names)
 
         # Off by default because it queries an external API.
         self.chk_gbif_refs = QCheckBox("Web report: GBIF reference photos")
@@ -1269,13 +1307,88 @@ class MainWindow(QMainWindow):
         is_csv = self.combo_candidate.currentData() == "csv"
         self.btn_browse_csv.setVisible(is_csv)
         self.lbl_csv.setVisible(is_csv)
+        self._show_name_changes()
 
     def browse_taxonomy_csv(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select Taxonomy CSV", "", "CSV Files (*.csv)")
-        if path:
-            self.taxonomy_csv_path = path
-            self.lbl_csv.setText(os.path.basename(path))
+            self, "Select species list", "", "Species list (*.csv *.tsv *.txt *.xlsx)")
+        if not path:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            _, text = core.open_species_list(path)
+        except (ValueError, OSError) as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "This list cannot be used", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        self.taxonomy_csv_path = path
+        self.lbl_csv.setText(f"{os.path.basename(path)}\n{text}")
+        self._show_name_changes()
+
+    def _candidate_choice(self):
+        """(source, folder names) for annotation and the name check, or None
+        after telling the user what is missing."""
+        source = self.combo_candidate.currentData()
+        if source == "csv":
+            if not self.taxonomy_csv_path:
+                QMessageBox.warning(self, "No CSV selected",
+                    "Choose a species list (names, or with order, family, genus, species, common_name).")
+                return None
+            return source, None
+        if self.current_result.get("class_names") is None:
+            QMessageBox.warning(self, "No labels available",
+                "Folder-label candidates require the 'Folder has Ground Truth "
+                "Labels' option to be checked before running. Otherwise choose "
+                "a taxonomy CSV.")
+            return None
+        return source, list(self.current_result["class_names"])
+
+    def _names_key(self):
+        """Name changes belong to one species list only."""
+        if self.combo_candidate.currentData() == "csv":
+            return "csv", self.taxonomy_csv_path
+        names = getattr(self, "current_result", {}).get("class_names")
+        return "folder", tuple(names if names is not None else ())
+
+    def check_names_step(self):
+        if not hasattr(self, "current_result"):
+            return
+        choice = self._candidate_choice()
+        if choice is None:
+            return
+        source, folder_class_names = choice
+        self.btn_annotate.setEnabled(False)
+        self.btn_check_names.setEnabled(False)
+        self._names_checked_key = self._names_key()
+        self.lbl_annot_status.setText("Checking names...")
+        self.names_worker = NameCheckWorker(source, self.combo_model.currentData(),
+                                            self.taxonomy_csv_path, folder_class_names)
+        self.names_worker.progress.connect(self._annot_progress)
+        self.names_worker.finished.connect(self._names_finished)
+        self.names_worker.error.connect(self._annot_error)
+        self.names_worker.start()
+
+    def _names_finished(self, check):
+        self.btn_annotate.setEnabled(True)
+        self.btn_check_names.setEnabled(True)
+        self.lbl_annot_status.setText("Names checked.")
+        dlg = NameCheckDialog(check, self)
+        _set_role(dlg.btn_use, "special")
+        dlg.exec()
+        if dlg.changes is not None:          # None: the window was only closed
+            self._name_changes[self._names_checked_key] = dlg.changes
+            self._show_name_changes()
+
+    def undo_name_changes(self):
+        self._name_changes.pop(self._names_key(), None)
+        self._show_name_changes()
+
+    def _show_name_changes(self):
+        n = len(self._name_changes.get(self._names_key(), {}))
+        self.lbl_names.setText(f"{n} names are given to the model as you agreed.")
+        self.lbl_names.setVisible(n > 0)
+        self.btn_undo_names.setVisible(n > 0)
 
     def run_annotation_step(self):
         if not hasattr(self, "current_result"):
@@ -1288,21 +1401,10 @@ class MainWindow(QMainWindow):
                 "or CLIP model.")
             return
 
-        source = self.combo_candidate.currentData()
-        folder_class_names = None
-        if source == "csv":
-            if not self.taxonomy_csv_path:
-                QMessageBox.warning(self, "No CSV selected",
-                    "Choose a taxonomy CSV (columns: class_name, genus, family, order).")
-                return
-        else:  # folder labels
-            if self.current_result.get("class_names") is None:
-                QMessageBox.warning(self, "No labels available",
-                    "Folder-label candidates require the 'Folder has Ground Truth "
-                    "Labels' option to be checked before running. Otherwise choose "
-                    "a taxonomy CSV.")
-                return
-            folder_class_names = list(self.current_result["class_names"])
+        choice = self._candidate_choice()
+        if choice is None:
+            return
+        source, folder_class_names = choice
 
         # Configurable uncertainty weights (keys match run_annotation).
         weights = {
@@ -1323,6 +1425,7 @@ class MainWindow(QMainWindow):
             reuse_extractor = self._cached_extractor
 
         self.btn_annotate.setEnabled(False)
+        self.btn_check_names.setEnabled(False)
         self.lbl_annot_status.setText("Starting annotation...")
         self.annot_worker = AnnotationWorker(
             features=self.current_result["features"],       # ORIGINAL features
@@ -1339,6 +1442,7 @@ class MainWindow(QMainWindow):
             folder_class_names=folder_class_names,
             probabilities=self.current_result.get("probabilities"),
             extractor=reuse_extractor,
+            name_changes=self._name_changes.get(self._names_key()),
         )
         self.annot_worker.progress.connect(self._annot_progress)
         self.annot_worker.finished.connect(self._annot_finished)
@@ -1379,6 +1483,7 @@ class MainWindow(QMainWindow):
 
         self._set_correction_enabled(True)
         self.btn_annotate.setEnabled(True)
+        self.btn_check_names.setEnabled(True)
 
         # Offer to restore autosaved corrections for this dataset.
         if os.path.exists(self._autosave_path):
@@ -1410,6 +1515,7 @@ class MainWindow(QMainWindow):
 
     def _annot_error(self, msg, tb):
         self.btn_annotate.setEnabled(True)
+        self.btn_check_names.setEnabled(True)
         self.lbl_annot_status.setText("Annotation error.")
         m = QMessageBox(self)
         m.setIcon(QMessageBox.Critical)
@@ -2159,6 +2265,8 @@ class MainWindow(QMainWindow):
             self._cached_extractor_model = result.get("extractor_model")
         model_key = self.combo_model.currentData()
         self.btn_annotate.setEnabled(model_has_text(model_key))
+        self.btn_check_names.setEnabled(model_has_text(model_key))
+        self._show_name_changes()
 
     def pipeline_cancelled(self):
         self._reset_run_button()

@@ -528,6 +528,10 @@ function updateRunButton() {
       btn.className = "btn lg block";
       btn.disabled = true;
       btn.append(icon("sparkles", 17), "Annotating...");
+    } else if (S.job.kind === "names") {
+      btn.className = "btn lg block";
+      btn.disabled = true;
+      btn.append(icon("file", 16), "Checking names...");
     } else if (S.job.kind === "import") {
       btn.className = "btn lg block";
       btn.disabled = true;
@@ -602,7 +606,7 @@ async function pollJob() {
 async function onJobEnd(job) {
   if (!job) return;
   if (job.status === "error") {
-    const titles = { annotate: "Annotation error", report: "Web report error", import: "Import failed" };
+    const titles = { annotate: "Annotation error", names: "Name check failed", report: "Web report error", import: "Import failed" };
     showError(titles[job.kind] || "Pipeline error", { message: job.error, trace: job.trace });
     if (S.tab === "verify") renderVerify();
     return;
@@ -621,6 +625,10 @@ async function onJobEnd(job) {
     switchTab("verify");
     await loadAnnotation(true);
     renderResults();
+  } else if (job.kind === "names") {
+    const { check } = await api("/api/check-names");
+    renderVerify();
+    if (check) await reviewNames(check);
   } else if (job.kind === "report") {
     toast(job.message, "good", { label: "Open report", run: () => window.open("/report", "_blank") });
     renderVerify();
@@ -1124,7 +1132,7 @@ function updateAnnotateStatus() {
   const btn = $("#annot-btn");
   if (!el || !btn) return;
   const j = S.job;
-  if (j && j.status === "running" && j.kind === "annotate") {
+  if (j && j.status === "running" && (j.kind === "annotate" || j.kind === "names")) {
     el.textContent = `${j.message} (${j.progress}%)`;
     btn.disabled = true;
   } else if (j && j.status === "running" && j.kind === "report") {
@@ -1154,12 +1162,29 @@ function annotationCard() {
     h("button", { class: "btn sm", onclick: async () => {
       const start = a.taxonomy_csv ? a.taxonomy_csv.replace(/[\\/][^\\/]*$/, "") : S.result.settings.folder;
       const p = await openBrowser({ mode: "csv", start });
-      if (p) { a.taxonomy_csv = p; save(); renderVerify(); }
+      if (!p) return;
+      toast("Reading the species list...", "info");
+      try {
+        const { text } = await api(`/api/species-list?path=${encodeURIComponent(p)}`);
+        a.taxonomy_csv = p; a.list_text = text; save(); renderVerify();
+      } catch (e) { showError("This list cannot be used", e); }
     } }, icon("file", 14), "Browse taxonomy CSV"),
-    h("div", { class: "note" }, "Columns: class_name, genus, family, order."),
+    h("div", { class: "note" }, a.taxonomy_csv && a.list_text ? a.list_text
+      : "Any list works: names only, or with order, family, genus, species and common name."),
   ] : [h("div", { class: `note ${canFolder ? "" : "warn"}` }, canFolder
     ? `${fmtInt(r.class_names.length)} species from the folder's subfolder names.`
     : "Needs 'Folder has ground-truth labels' on when the pipeline runs. Otherwise choose a taxonomy CSV.")];
+
+  const nChanged = Object.keys(nameChanges()).length;
+  const nameCheck = [
+    h("button", { class: "btn sm", disabled: isBusy() || !r.has_text || (a.source === "csv" ? !a.taxonomy_csv : !canFolder),
+      onclick: () => { S.namesFor = namesKey(); startJob("/api/check-names", { source: a.source, taxonomy_csv: a.taxonomy_csv }); } },
+    icon("search", 14), "Check names"),
+    h("div", { class: "note" }, nChanged
+      ? [`${fmtInt(nChanged)} names are given to the model as you agreed. `,
+        h("button", { class: "btn sm ghost", onclick: () => { a.names = null; save(); renderVerify(); } }, "Undo")]
+      : "Optional. Compares your names with the Tree of Life and GBIF. Nothing changes until you agree."),
+  ];
 
   const num = (obj, key, hint) => h("input", { class: "control", type: "number", min: 0, max: 1, step: 0.05, value: obj[key], "aria-label": hint,
     onchange: (e) => { const v = Math.round(clamp01(Number(e.target.value) || 0) * 100) / 100; e.target.value = v; obj[key] = v; save(); } });
@@ -1184,7 +1209,7 @@ function annotationCard() {
       S.ann ? h("span", { class: "status good" }, icon("check", 12, 3), "Annotated") : null),
     h("div", { class: "card-body", style: { paddingTop: 0 } },
       h("div", { class: "ann-grid" },
-        h("div", null, h("h4", null, "Candidate species"), h("div", { style: { display: "flex", flexDirection: "column", gap: "9px", alignItems: "flex-start" } }, srcSeg, csvPicker)),
+        h("div", null, h("h4", null, "Candidate species"), h("div", { style: { display: "flex", flexDirection: "column", gap: "9px", alignItems: "flex-start" } }, srcSeg, csvPicker, nameCheck)),
         h("div", null, h("h4", null, "Uncertainty signal weights"), weights, h("div", { class: "note", style: { marginTop: "6px" } }, "Need not sum to 1; they are normalised by their total.")),
         h("div", null, h("h4", null, "Confidence tiers"), thresholds,
           h("div", { class: "note", style: { marginTop: "6px" } }, "Images with combined uncertainty below the review threshold are auto-accepted."))),
@@ -1197,6 +1222,44 @@ function annotationCard() {
   return card;
 }
 
+/* The name changes the user agreed to belong to one species list. */
+function namesKey() {
+  const a = S.form.ann;
+  return a.source === "csv" ? `csv:${a.taxonomy_csv}` : `folder:${S.result.settings.folder}`;
+}
+function nameChanges() {
+  const n = S.form.ann.names;
+  return n && S.result && n.key === namesKey() ? n.changes : {};
+}
+
+/* Shows what the Tree of Life and GBIF say; only the ticked names change. */
+async function reviewNames(check) {
+  const list = check.suggestions;
+  const boxes = list.map((s) => h("input", { type: "checkbox", checked: s.sure, "aria-label": `Use ${s.tree_of_life} for ${s.yours}` }));
+  const all = h("input", { type: "checkbox", "aria-label": "Tick all", onchange: (e) => boxes.forEach((b) => { b.checked = e.target.checked; }) });
+  const body = h("div", null,
+    h("p", { style: { margin: "0 0 10px" } }, check.summary),
+    check.gbif_failed ? h("p", { class: "note warn" }, "GBIF could not be reached for some names, so older names may be missing here.") : null,
+    list.length ? h("div", { class: "names-table" }, h("table", { class: "data" },
+      h("thead", null, h("tr", null, h("th", null, all), h("th", null, "Your name"), h("th", null, "Tree of Life"), h("th", null, "GBIF"), h("th", null, "Why"))),
+      h("tbody", null, list.map((s, i) => h("tr", { onclick: (e) => { if (e.target !== boxes[i]) boxes[i].checked = !boxes[i].checked; } },
+        h("td", null, boxes[i]), h("td", null, s.yours), h("td", null, s.tree_of_life), h("td", null, s.gbif || "–"),
+        h("td", null, h("span", { class: `status ${s.sure ? "neutral" : "warning"}` }, s.why))))))) : null,
+    check.not_found.length ? h("details", { style: { marginTop: "12px" } },
+      h("summary", { style: { cursor: "pointer" } }, `${fmtInt(check.not_found.length)} names without a suggestion stay as they are`),
+      h("ul", { class: "note" }, check.not_found.map((n) => h("li", null, `${n.label}: ${n.why}`)))) : null,
+    h("p", { class: "note", style: { margin: "12px 0 0" } }, check.note));
+  const ok = await dialog({ title: "Check names", body, size: "wide",
+    buttons: list.length ? [{ label: "Keep my names", value: false, class: "ghost" }, { label: "Use the ticked names", value: true, class: "primary" }]
+      : [{ label: "Close", value: null, class: "primary" }] });
+  if (ok === null) return;
+  const changes = {};
+  if (ok) list.forEach((s, i) => { if (boxes[i].checked) changes[s.label] = s.new; });
+  S.form.ann.names = { key: S.namesFor || namesKey(), changes };
+  saveForm();
+  renderVerify();
+}
+
 function runAnnotation() {
   const a = S.form.ann;
   const w = a.weights;
@@ -1205,7 +1268,7 @@ function runAnnotation() {
     return;
   }
   startJob("/api/annotate", { source: a.source, taxonomy_csv: a.taxonomy_csv, weights: w,
-    review_threshold: a.review_threshold, human_threshold: a.human_threshold });
+    review_threshold: a.review_threshold, human_threshold: a.human_threshold, name_changes: nameChanges() });
 }
 
 /* ---------- Decisions: undo / redo / autosave ---------- */

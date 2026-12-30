@@ -83,9 +83,15 @@ Three sources are supported, selected by `annotation.species_source`:
 | `file` | Candidates are read from a CSV |
 | `gbif` | Candidates are retrieved from the GBIF occurrence API for a region |
 
-A CSV requires a `class_name` column; `genus`, `family` and `order` are
-optional. Columns are read by name, in any order, and extra columns are
-allowed. The species list that comes with DK-Moth,
+Almost any list works. It can be only names, one per line, or a table with any
+of these columns: `class_name` (your own label), `scientific_name`, `order`,
+`family`, `genus`, `species`, `common_name`. Other common names for these columns
+work too, such as `SCI_NAME` or `English name`, and so do downloads from GBIF,
+eBird, Clements, iNaturalist and the Atlas of Living Australia. Columns are also
+checked by what they hold: a species column with web links or an order column
+with numbers is not used. When a column gives the rank, only the rows for species
+are read, so families and subspecies are left out. Extra columns are ignored. A
+file without species names is refused with a message that says why. The species list that comes with DK-Moth,
 `DK-Moth_subsample248_classes_with_family.csv`, looks like this:
 
 ```csv
@@ -96,8 +102,9 @@ index,class_name,family,order,genus,match_type,gbif_confidence,source_index,n_im
 248,Ypsolopha parenthesella,Ypsolophidae,Lepidoptera,Ypsolopha,EXACT,100,350,9
 ```
 
-The prompt is a single structured template, `"a photo of {order} {family}
-{genus} {name}"`, and ranks absent from the table are omitted from it. A
+Each species is given to the model as one sentence, `"a photo of {order} {family}
+{genus} {species} with common name {common_name}"`. A part that is not known for
+a species is left out of its sentence. A
 regional or national checklist is sufficient. A list broader than the species
 actually present is acceptable, since unused candidates attract no clusters.
 
@@ -148,10 +155,9 @@ and so count as errors against any single ground-truth label.
 All computation is local. Pretrained weights are downloaded once from Hugging
 Face on first use, after which the pipeline runs offline. No image, embedding
 or result is transmitted to an external service. The optional GBIF lookups
-transmit species names only: one resolves a name to its accepted taxonomy, and
-one collects reference photographs of a proposed species for the review
-report. Both can be disabled, the first by supplying a taxonomy CSV, which
-removes network access entirely.
+transmit species names only: **Check names** asks for the accepted name when you
+press it, one resolves a name to its accepted taxonomy, and one collects reference photographs of a proposed species for the review
+report. All are optional; with a taxonomy CSV the pipeline itself needs no network.
 
 No model is trained or fine-tuned. The image encoder is frozen, so nothing
 derived from a collection is retained in any model.

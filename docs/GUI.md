@@ -201,10 +201,22 @@ species that is not on the list can never be proposed.
 
 - *Folder labels* uses the folder names. This needs the labels box from
   section 1 ticked before the run.
-- *Taxonomy CSV* reads a file with the columns `class_name, genus, family,
-  order`. With a family column, each prompt carries the full taxonomy and the
-  taxonomic signal can check family membership. For DK-Moth, use
+- *Taxonomy CSV* reads a species list. It can be only names, or a table with any
+  of `class_name, order, family, genus, species, common_name`. What is known is
+  given to the model and the rest is left out. When you pick a file, the app
+  tells you how many species it read, what it left out and one example, so you
+  can see that the list was understood. A file without species names is refused.
+  With a family column the taxonomic signal can check family membership. For
+  DK-Moth, use
   `DK-Moth_subsample248_classes_with_family.csv` from the dataset zip.
+
+**Check names** is optional. It compares your list with the Tree of
+Life, the names BioCLIP was trained on, and asks GBIF about the names it does not
+find there. You see your name beside both and tick what you agree with. Spelling
+guesses and common names that only GBIF knows are not ticked for you: "White
+Pelican" can mean more than one species. Your own labels stay in the results;
+only the text given to the model changes. The first check downloads the list of
+names (about 90 MB) and needs about 1 GB of free memory while it runs.
 
 **Web report: GBIF reference photos** only affects the web report
 ([section 6](#6-the-web-report)).
